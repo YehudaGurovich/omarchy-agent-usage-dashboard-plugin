@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+real_codex="${OMARCHY_AGENTS_REAL_CODEX:?missing real Codex path}"
+args=("$@")
+
+for ((index = 0; index + 1 < ${#args[@]}; index++)); do
+  if [[ ${args[index]} == "-a" || ${args[index]} == "--ask-for-approval" ]]; then
+    [[ ${args[index + 1]} == "untrusted" ]] && args[index + 1]="never"
+  fi
+done
+
+exec "$real_codex" "${args[@]}"

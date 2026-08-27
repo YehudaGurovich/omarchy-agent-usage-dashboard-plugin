@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+usage_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agents/usage"
+refresh_remote=false
+refresh_codex=true
+codex_excluded=false
+only_agents=()
+status=0
+
+args=("$@")
+for ((index = 0; index < ${#args[@]}; index++)); do
+  arg="${args[index]}"
+  if [[ $arg == "--force" ]]; then
+    refresh_remote=true
+  elif [[ $arg == "--except" ]]; then
+    ((index++))
+    [[ ${args[index]:-} == "codex" ]] && codex_excluded=true
+  elif [[ $arg != --* ]]; then
+    only_agents+=("$arg")
+  fi
+done
+
+if (( ${#only_agents[@]} > 0 )); then
+  refresh_codex=false
+  for agent in "${only_agents[@]}"; do
+    [[ $agent == "codex" ]] && refresh_codex=true
+  done
+fi
+
+if $codex_excluded; then
+  refresh_codex=false
+fi
+
+real_codex="$(command -v codex || true)"
+if [[ -n $real_codex ]]; then
+  export OMARCHY_AGENTS_REAL_CODEX="$real_codex"
+  export PATH="$script_dir/compat:$PATH"
+fi
+
+omarchy-agent-usage-update "$@" || status=1
+
+if $refresh_codex && [[ -f $usage_dir/codex.json ]]; then
+  python3 "$script_dir/codex-reset-credits.py" "$usage_dir/codex.json" \
+    || echo "agents: Codex reset count unavailable" >&2
+fi
+
+python3 "$script_dir/record-history.py" \
+  || echo "agents: Usage history update failed" >&2
+
+if $refresh_remote; then
+  shopt -s nullglob
+  for record in "$usage_dir"/claude-*.json; do
+    host="${record##*/claude-}"
+    host="${host%.json}"
+    [[ -n $host ]] || continue
+    unit="$(systemd-escape --template=agent-usage-pull@.service "$host")"
+    systemctl --user start "$unit" || status=1
+  done
+fi
+
+exit "$status"
